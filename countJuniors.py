@@ -1,6 +1,7 @@
 import requests
 import csv
 import os
+from datetime import datetime
 
 OWNER = "ProjetoIntegradorUFV2025"
 REPO = "Equipe-5-ano"
@@ -14,6 +15,19 @@ if TOKEN:
 
 BASE_URL = f"https://api.github.com/repos/{OWNER}/{REPO}"
 
+# ✅ Pergunta a data inicial
+data_inicial = input("Digite a data inicial (AAAA-MM-DD): ").strip()
+try:
+    datetime.strptime(data_inicial, "%Y-%m-%d")  # valida formato
+except ValueError:
+    print("❌ Formato inválido! Use AAAA-MM-DD")
+    exit()
+
+# ✅ Define a data final como hoje
+data_final = datetime.now().strftime("%Y-%m-%d")
+print(f"📅 Coletando métricas de {data_inicial} até {data_final}...\n")
+
+
 def get_user_commits(user):
     branches_url = f"{BASE_URL}/branches"
     resp = requests.get(branches_url, headers=headers)
@@ -25,7 +39,13 @@ def get_user_commits(user):
 
     for branch in branches:
         url = f"{BASE_URL}/commits"
-        params = {"author": user, "sha": branch, "per_page": 100}
+        params = {
+            "author": user,
+            "sha": branch,
+            "since": f"{data_inicial}T00:00:00Z",
+            "until": f"{data_final}T23:59:59Z",
+            "per_page": 100
+        }
         page = 1
         while True:
             params["page"] = page
@@ -42,7 +62,7 @@ def get_user_commits(user):
 
 
 def get_user_issues(user, state):
-    q = f"repo:{OWNER}/{REPO} is:issue state:{state} author:{user}"
+    q = f"repo:{OWNER}/{REPO} is:issue state:{state} author:{user} created:{data_inicial}..{data_final}"
     url = "https://api.github.com/search/issues"
     resp = requests.get(url, headers=headers, params={"q": q})
     if resp.status_code != 200:
@@ -51,8 +71,7 @@ def get_user_issues(user, state):
 
 
 def get_user_all_prs(user):
-    """Conta todos os PRs abertos, fechados ou mergeados pelo usuário"""
-    q = f"repo:{OWNER}/{REPO} is:pr author:{user}"
+    q = f"repo:{OWNER}/{REPO} is:pr author:{user} created:{data_inicial}..{data_final}"
     url = "https://api.github.com/search/issues"
     resp = requests.get(url, headers=headers, params={"q": q})
     if resp.status_code != 200:
@@ -61,9 +80,8 @@ def get_user_all_prs(user):
 
 
 def export_metrics_to_csv(metrics_list, filename):
-    """Exporta métricas para CSV dentro da pasta 'MetricasJuniors'"""
     pasta = "MetricasJuniors"
-    os.makedirs(pasta, exist_ok=True)  # cria a pasta se não existir
+    os.makedirs(pasta, exist_ok=True)
     filepath = os.path.join(pasta, f"{filename}.csv")
     
     with open(filepath, mode="w", newline="", encoding="utf-8") as file:
@@ -73,7 +91,7 @@ def export_metrics_to_csv(metrics_list, filename):
             writer.writerow([metrics["user"], metrics["commits"], metrics["issues_abertas"],
                              metrics["issues_fechadas"], metrics["prs_totais"]])
     
-    print(f"Métricas exportadas com sucesso para {filepath}")
+    print(f"\n✅ Métricas exportadas com sucesso para {filepath}")
 
 
 if __name__ == "__main__":
@@ -85,11 +103,11 @@ if __name__ == "__main__":
         issues_fechadas = get_user_issues(user, "closed")
         prs_totais = get_user_all_prs(user)
 
-        print(f"\n📊 Métricas de {user} em {OWNER}/{REPO}:")
-        print(f"- Commits (todas as branches): {commits}")
+        print(f"📊 {user}:")
+        print(f"- Commits: {commits}")
         print(f"- Issues Abertas: {issues_abertas}")
-        print(f"- Issues Fechadas (criadas pelo usuário): {issues_fechadas}")
-        print(f"- PRs Totais (abertos ou fechados): {prs_totais}")
+        print(f"- Issues Fechadas: {issues_fechadas}")
+        print(f"- PRs Totais: {prs_totais}")
         print("-" * 40)
 
         all_metrics.append({

@@ -1,12 +1,15 @@
 import requests
 import csv
 import os
+from datetime import datetime
 
 # 1. Atualize estas variáveis
 OWNER = "ProjetoIntegradorUFV2025"
 REPO = "Equipe-5-ano"
 TOKEN = "token"
-USERS = ["DuduO6", "alinec-santos", "Luanatavvares", "aliceLadeira", "arthurhts1", "ArthurTBorges", "CarlosMMCosta", "EdgarAlvesUFV", "matheus-junio-da-silva", ]  # coloque todos os integrantes
+USERS = ["DuduO6", "alinec-santos", "Luanatavvares", "aliceLadeira",
+         "arthurhts1", "ArthurTBorges", "CarlosMMCosta",
+         "EdgarAlvesUFV", "matheus-junio-da-silva"]
 
 # 2. Cabeçalhos de autenticação
 headers = {"Accept": "application/vnd.github.v3+json"}
@@ -14,6 +17,18 @@ if TOKEN:
     headers["Authorization"] = f"token {TOKEN}"
 
 BASE_URL = f"https://api.github.com/repos/{OWNER}/{REPO}"
+
+# ✅ Pergunta a data inicial
+data_inicial = input("Digite a data inicial (AAAA-MM-DD): ").strip()
+try:
+    datetime.strptime(data_inicial, "%Y-%m-%d")
+except ValueError:
+    print("❌ Formato inválido! Use AAAA-MM-DD")
+    exit()
+
+# ✅ Define a data final como hoje
+data_final = datetime.now().strftime("%Y-%m-%d")
+print(f"📅 Coletando métricas de {data_inicial} até {data_final}...\n")
 
 
 def get_user_commits(user):
@@ -24,11 +39,17 @@ def get_user_commits(user):
         return 0
 
     branches = [b["name"] for b in resp.json()]
-    seen_commits = set()  # evitar duplicados
+    seen_commits = set()
 
     for branch in branches:
         url = f"{BASE_URL}/commits"
-        params = {"author": user, "sha": branch, "per_page": 100}
+        params = {
+            "author": user,
+            "sha": branch,
+            "since": f"{data_inicial}T00:00:00Z",
+            "until": f"{data_final}T23:59:59Z",
+            "per_page": 100
+        }
         page = 1
 
         while True:
@@ -36,21 +57,18 @@ def get_user_commits(user):
             resp = requests.get(url, headers=headers, params=params)
             if resp.status_code != 200:
                 break
-
             commits = resp.json()
             if not commits:
                 break
-
             for commit in commits:
                 seen_commits.add(commit["sha"])
-
             page += 1
 
     return len(seen_commits)
 
 
 def get_user_issues(user, state):
-    q = f"repo:{OWNER}/{REPO} type:issue author:{user} state:{state}"
+    q = f"repo:{OWNER}/{REPO} type:issue author:{user} state:{state} created:{data_inicial}..{data_final}"
     url = "https://api.github.com/search/issues"
     resp = requests.get(url, headers=headers, params={"q": q})
     if resp.status_code != 200:
@@ -59,7 +77,7 @@ def get_user_issues(user, state):
 
 
 def get_user_prs(user, state):
-    q = f"repo:{OWNER}/{REPO} type:pr author:{user} state:{state}"
+    q = f"repo:{OWNER}/{REPO} type:pr author:{user} state:{state} created:{data_inicial}..{data_final}"
     url = "https://api.github.com/search/issues"
     resp = requests.get(url, headers=headers, params={"q": q})
     if resp.status_code != 200:
@@ -88,22 +106,25 @@ def get_pr_reviews_and_closures(user):
             # PR fechado por alguém
             pr_details = requests.get(pr["issue_url"], headers=headers).json()
             closed_by = pr_details.get("closed_by", {}).get("login")
+            closed_at = pr_details.get("closed_at")
+
             if closed_by and closed_by.lower() == user.lower():
-                closed_count += 1
+                if closed_at and data_inicial <= closed_at[:10] <= data_final:
+                    closed_count += 1
 
             # PRs revisados
             reviews_url = f"{BASE_URL}/pulls/{pr['number']}/reviews"
             reviews = requests.get(reviews_url, headers=headers).json()
             for review in reviews:
                 reviewer = review["user"]["login"]
+                submitted_at = review.get("submitted_at")
                 if reviewer.lower() == user.lower():
-                    reviewed_count += 1  # conta todas as vezes que revisou
-                    # removido o break, agora múltiplas revisões contam todas
+                    if submitted_at and data_inicial <= submitted_at[:10] <= data_final:
+                        reviewed_count += 1
 
         page += 1
 
     return reviewed_count, closed_count
-
 
 
 def get_user_prs_merged(user):
@@ -123,16 +144,18 @@ def get_user_prs_merged(user):
         for pr in prs:
             if pr["user"]["login"].lower() == user.lower():
                 pr_details = requests.get(pr["url"], headers=headers).json()
-                if pr_details.get("merged_at") is not None:
+                merged_at = pr_details.get("merged_at")
+                if merged_at and data_inicial <= merged_at[:10] <= data_final:
                     merged_count += 1
         page += 1
 
     return merged_count
 
+
 def export_metrics_to_csv(metrics_list, filename):
     """Exporta métricas para CSV dentro da pasta 'MetricasSeniors'"""
     pasta = "MetricasSeniors"
-    os.makedirs(pasta, exist_ok=True)  # cria a pasta se não existir
+    os.makedirs(pasta, exist_ok=True)
     filepath = os.path.join(pasta, f"{filename}.csv")
     
     with open(filepath, mode="w", newline="", encoding="utf-8") as file:
@@ -155,8 +178,7 @@ def export_metrics_to_csv(metrics_list, filename):
                 metrics["prs_fechados_por_user"]
             ])
     
-    print(f"Métricas exportadas com sucesso para {filepath}")
-
+    print(f"\n✅ Métricas exportadas com sucesso para {filepath}")
 
 
 if __name__ == "__main__":
@@ -175,14 +197,14 @@ if __name__ == "__main__":
         prs_revisados, prs_fechados_por_user = get_pr_reviews_and_closures(user)
 
         print(f"\n📊 Métricas de {user} em {OWNER}/{REPO}:")
-        print(f"- Commits (todas as branches): {commits}")
+        print(f"- Commits: {commits}")
         print(f"- Issues Abertas: {issues_abertas}")
-        print(f"- Issues Fechadas (criadas pelo usuário): {issues_fechadas}")
+        print(f"- Issues Fechadas: {issues_fechadas}")
         print(f"- PRs Abertos: {prs_abertos}")
-        print(f"- PRs Fechados (do próprio user): {prs_fechados}")
-        print(f"- PRs Mergeados (do próprio user): {prs_mergeados}")
-        print(f"- ✅ PRs Revisados (reviews feitos): {prs_revisados}")
-        print(f"- ❌ PRs Fechados por este usuário (mesmo não sendo autor): {prs_fechados_por_user}")
+        print(f"- PRs Fechados: {prs_fechados}")
+        print(f"- PRs Mergeados: {prs_mergeados}")
+        print(f"- ✅ PRs Revisados: {prs_revisados}")
+        print(f"- ❌ PRs Fechados pelo usuário: {prs_fechados_por_user}")
         print("-" * 40)
 
         all_metrics.append({
